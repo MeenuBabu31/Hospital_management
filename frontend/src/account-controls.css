@@ -1,0 +1,27 @@
+.logout-button{min-height:42px;min-width:94px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid #d9e4e9;border-radius:8px;background:#fff;color:#34566c;font-size:12px;font-weight:700;transition:background .16s,color .16s,border-color .16s}
+.logout-button:hover{background:#f0f7f5;border-color:#a8d1c8;color:#216f6a}
+.logout-button svg{flex:0 0 auto}
+.auth-forgot-link{font-size:12px!important;padding:5px 7px!important}
+.field-hint{color:#728696;font-size:11px;line-height:1.4}
+.profile-password-panel{padding-bottom:16px}
+.profile-password-body{padding:16px 19px 3px;max-width:520px}
+.profile-password-body>.muted{margin:0 0 14px;line-height:1.55}
+.profile-password-body .profile-message{margin-top:12px}
+.op-panel-body{padding:16px 19px}
+.op-summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:12px}
+.op-summary-grid>div,.checkin-op-card>div{display:grid;gap:5px;min-width:0}
+.op-summary-grid small,.checkin-op-card small{font-size:10px;color:#8393a2}
+.op-summary-grid b,.checkin-op-card b{font-size:12px;color:#334d65;overflow-wrap:anywhere}
+.op-renewal-note{padding:10px 12px;border:1px solid #f0dfb0;background:#fff9e9;border-radius:7px;color:#8b692b;font-size:11px;line-height:1.5}
+.op-payment-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 20px}
+.op-panel-body h4{margin:15px 0 8px;color:#39536b;font-size:12px}
+.reception-patient-op{display:grid;gap:4px;min-width:190px;max-width:285px;line-height:1.35}
+.reception-patient-op>small{color:#6f8190;font-size:10px;overflow-wrap:anywhere}
+.reception-patient-op>small b{color:#38546b}
+.checkin-op-card{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;padding:13px;margin:0 0 16px;border:1px solid #e5edf0;border-radius:8px;background:#f8fbfa}
+.checkin-op-card>.button,.checkin-op-card>.text-button,.checkin-op-card>.inline-error{grid-column:1/-1;justify-self:start}
+.op-report-panel{margin-top:18px}
+.op-report-filters{padding:14px 18px 0}
+.op-report-totals{padding:14px 18px}
+@media(max-width:520px){.checkin-op-card{grid-template-columns:1fr 1fr}.op-payment-actions{align-items:flex-start;flex-direction:column}}
+@media(max-width:760px){.logout-button{min-height:43px;min-width:44px;padding:0 10px}.logout-button span{display:none}.logout-button svg{width:20px;height:20px}.profile-menu{gap:7px}}

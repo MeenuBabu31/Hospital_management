@@ -1,0 +1,1 @@
+"""MediCare Django backend package."""

@@ -1,0 +1,1 @@
+"""Hospital departments package."""
