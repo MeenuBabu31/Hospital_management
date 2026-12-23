@@ -20,6 +20,7 @@ from apps.doctors.services import DoctorAvailabilityService
 from apps.doctors.services import DoctorAccountService
 from apps.notifications.models import Notification
 from apps.patients.models import OPPayment
+from apps.patients.op_services import OPService
 from apps.rbac.services import RBACService
 from apps.staff.models import StaffTask, TaskStatus
 from apps.staff.services import StaffAccountService
@@ -77,7 +78,11 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
         # Existing check-in workflow tests exercise appointment permissions. Keep their
         # patient OP registrations paid so they can reach those checks.
         for patient in (self.patient1, self.patient2):
-            payment = OPPayment.objects.get(patient__user=patient, cycle_number=1)
+            payment, _ = OPPayment.objects.get_or_create(
+                patient=patient.patient_profile,
+                cycle_number=1,
+                defaults={"amount": "150.00"},
+            )
             payment.status = OPPayment.Status.PAID
             payment.method = OPPayment.Method.CASH
             payment.valid_from = timezone.localdate()
@@ -139,6 +144,7 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
             format="json",
         )
         self.assertEqual(second_booking.status_code, status.HTTP_201_CREATED)
+        cancelled_appointment_id = second_booking.data["id"]
 
         # Patient 2 cannot view Patient 1's appointment
         detail_url = reverse("appointments:appointment-detail", args=[appt_id])
@@ -169,12 +175,18 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
             format="json",
         )
         self.assertEqual(premature_rx.status_code, status.HTTP_400_BAD_REQUEST)
+        Appointment.objects.filter(pk=cancelled_appointment_id).update(status=AppointmentStatus.CANCELLED)
+        cancelled_rx = self.client.post(
+            rx_url,
+            {"appointment": cancelled_appointment_id, "diagnosis_summary": "Cancelled visit"},
+            format="json",
+        )
+        self.assertEqual(cancelled_rx.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # Doctor 1 can view appointment and issue prescription
+        # Doctor 1 drafts the prescription during the active consultation.
         Appointment.objects.filter(pk=appt_id).update(
-            status=AppointmentStatus.COMPLETED,
+            status=AppointmentStatus.IN_CONSULTATION,
             consultation_started_at=timezone.now(),
-            visited_at=timezone.now(),
         )
         self._auth_as(self.doc1.user)
         self.assertEqual(self.client.get(detail_url).status_code, status.HTTP_200_OK)
@@ -199,8 +211,33 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
             format="json",
         )
         self.assertEqual(ok_rx.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(ok_rx.data["is_published"])
         self.assertEqual(len(ok_rx.data["items"]), 2)
         self.assertEqual(len(ok_rx.data["lab_tests"]), 2)
+
+        # Patients cannot see a draft. Completion publishes it and then exposes it
+        # only to the matching patient's account.
+        self._auth_as(self.patient1)
+        self.assertEqual(self.client.get(rx_url).data["count"], 0)
+        self._auth_as(self.doc1.user)
+        completed = self.client.post(
+            reverse("appointments:appointment-update-status", args=[appt_id]),
+            {"status": AppointmentStatus.COMPLETED}, format="json",
+        )
+        self.assertEqual(completed.status_code, status.HTTP_200_OK)
+        self.assertEqual(completed.data["prescription_status"], "PUBLISHED")
+        self.assertTrue(self.client.get(reverse("prescriptions:prescription-detail", args=[ok_rx.data["id"]])).data["is_published"])
+        self._auth_as(self.patient1)
+        patient_prescriptions = self.client.get(rx_url)
+        self.assertEqual(patient_prescriptions.data["count"], 1)
+        self.assertEqual(patient_prescriptions.data["results"][0]["id"], ok_rx.data["id"])
+        self._auth_as(self.patient2)
+        self.assertEqual(self.client.get(rx_url).data["count"], 0)
+        self.assertEqual(
+            self.client.get(reverse("prescriptions:prescription-detail", args=[ok_rx.data["id"]])).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        self._auth_as(self.patient1)
         pdf = self.client.get(reverse("prescriptions:prescription-pdf", args=[ok_rx.data["id"]]))
         self.assertEqual(pdf.status_code, status.HTTP_200_OK)
         self.assertEqual(pdf["Content-Type"], "application/pdf")
@@ -209,6 +246,7 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
         self.assertEqual(visit_pdf.status_code, status.HTTP_200_OK)
         self.assertTrue(visit_pdf.content.startswith(b"%PDF"))
 
+        self._auth_as(self.doc1.user)
         revision = self.client.patch(
             reverse("prescriptions:prescription-detail", args=[ok_rx.data["id"]]),
             {"diagnosis_summary": "Updated cardiac assessment"},
@@ -396,7 +434,7 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
             check_in_url,
             {
                 "registration_number": self.patient1.registration_number,
-                "contact_value": self.patient1.phone,
+                "contact_value": self.patient1.email,
             },
             format="json",
         )
@@ -407,7 +445,7 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
 
         duplicate_checkin = self.client.post(
             check_in_url,
-            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.phone},
+            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.email},
             format="json",
         )
         self.assertEqual(duplicate_checkin.status_code, status.HTTP_400_BAD_REQUEST)
@@ -465,7 +503,7 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
         self._auth_as(self.doc1.user)
         checked_in = self.client.post(
             reverse("appointments:appointment-check-in", args=[appointment_id]),
-            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.phone},
+            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.email},
             format="json",
         )
         self.assertEqual(checked_in.status_code, status.HTTP_403_FORBIDDEN)
@@ -479,7 +517,7 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
         self._auth_as(self.patient1)
         patient_checkin = self.client.post(
             reverse("appointments:appointment-check-in", args=[appointment_id]),
-            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.phone},
+            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.email},
             format="json",
         )
         self.assertEqual(patient_checkin.status_code, status.HTTP_403_FORBIDDEN)
@@ -505,11 +543,85 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
         self._auth_as(receptionist)
         response = self.client.post(
             reverse("appointments:appointment-check-in", args=[booked.data["id"]]),
-            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.phone},
+            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.email},
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("OP registration is expired or unpaid", response.data["detail"])
+
+    def test_receptionist_checkin_uses_verified_registered_email_only(self):
+        self._auth_as(self.patient1)
+        booked = self.client.post(reverse("appointments:appointment-book"), {
+            "doctor": str(self.doc1.id), "appointment_date": self.target_date.isoformat(), "start_time": "09:00",
+        }, format="json")
+        receptionist = User.objects.create_user(
+            email="reception-email@medicare.local", password="StrongPassword123!",
+            full_name="Reception Email", primary_role=PrimaryRole.STAFF,
+            staff_subtype=StaffSubtype.RECEPTIONIST, is_email_verified=True,
+        )
+        self._auth_as(receptionist)
+        url = reverse("appointments:appointment-check-in", args=[booked.data["id"]])
+        wrong_email = self.client.post(url, {
+            "registration_number": self.patient1.registration_number, "contact_value": "new-address@example.test",
+        }, format="json")
+        self.assertEqual(wrong_email.status_code, status.HTTP_400_BAD_REQUEST)
+        self.patient1.is_email_verified = False
+        self.patient1.save(update_fields=["is_email_verified"])
+        unverified = self.client.post(url, {
+            "registration_number": self.patient1.registration_number, "contact_value": self.patient1.email,
+        }, format="json")
+        self.assertEqual(unverified.status_code, status.HTTP_400_BAD_REQUEST)
+        self.patient1.is_email_verified = True
+        self.patient1.save(update_fields=["is_email_verified"])
+        accepted = self.client.post(url, {
+            "registration_number": self.patient1.registration_number, "contact_value": self.patient1.email,
+        }, format="json")
+        self.assertEqual(accepted.status_code, status.HTTP_200_OK)
+
+    def test_receptionist_payment_controls_start_validity_and_are_authorized(self):
+        payment = OPPayment.objects.get(patient__user=self.patient1, cycle_number=1)
+        payment.status = OPPayment.Status.PENDING
+        payment.method = None
+        payment.valid_from = None
+        payment.valid_through = None
+        payment.paid_at = None
+        payment.recorded_by = None
+        payment.save(update_fields=["status", "method", "valid_from", "valid_through", "paid_at", "recorded_by"])
+        self._auth_as(self.patient1)
+        booked = self.client.post(reverse("appointments:appointment-book"), {
+            "doctor": str(self.doc1.id), "appointment_date": self.target_date.isoformat(), "start_time": "09:00",
+        }, format="json")
+        payment = OPPayment.objects.get(patient__user=self.patient1, cycle_number=1)
+        self.assertEqual(payment.status, OPPayment.Status.PENDING)
+        self._auth_as(self.patient1)
+        url = reverse("patients:op-reception-payment-status", args=[booked.data["id"]])
+        denied = self.client.post(url, {"status": "PAID", "method": "CASH"}, format="json")
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+        receptionist = User.objects.create_user(
+            email="reception-payment@medicare.local", password="StrongPassword123!",
+            full_name="Reception Payment", primary_role=PrimaryRole.STAFF,
+            staff_subtype=StaffSubtype.RECEPTIONIST, is_email_verified=True,
+        )
+        self._auth_as(receptionist)
+        unverified_online = self.client.post(url, {
+            "status": "PAID", "method": "ONLINE", "payment_reference": "NOT-VERIFIED",
+        }, format="json")
+        self.assertEqual(unverified_online.status_code, status.HTTP_400_BAD_REQUEST)
+        paid = self.client.post(url, {
+            "status": "PAID", "method": "CASH", "payment_reference": "CASH-RECEIPT-123",
+        }, format="json")
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+        self.assertEqual(paid.data["status"], OPPayment.Status.PAID)
+        self.assertEqual(str(paid.data["recorded_by"]), str(receptionist.id))
+        self.assertEqual(paid.data["payment_reference"], "CASH-RECEIPT-123")
+        self.assertTrue(OPService.status(self.patient1.patient_profile)["is_valid"])
+        repeated = self.client.post(url, {"status": "PAID", "method": "CASH"}, format="json")
+        self.assertEqual(repeated.status_code, status.HTTP_200_OK)
+        self.assertEqual(repeated.data["id"], paid.data["id"])
+        unpaid = self.client.post(url, {"status": "PENDING"}, format="json")
+        self.assertEqual(unpaid.status_code, status.HTTP_200_OK)
+        self.assertEqual(unpaid.data["status"], OPPayment.Status.PENDING)
+        self.assertFalse(OPService.status(self.patient1.patient_profile)["is_valid"])
 
     def test_receptionist_dashboard_and_search_hide_deleted_patients_but_keep_active_patients(self):
         deleted_history = Appointment.objects.create(
@@ -573,7 +685,7 @@ class AppointmentAndLeaveWorkflowTests(APITestCase):
 
         check_in = self.client.post(
             reverse("appointments:appointment-check-in", args=[deleted_open.pk]),
-            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.phone},
+            {"registration_number": self.patient1.registration_number, "contact_value": self.patient1.email},
             format="json",
         )
         self.assertEqual(check_in.status_code, status.HTTP_404_NOT_FOUND)

@@ -13,7 +13,7 @@ class OPPaymentSerializer(serializers.ModelSerializer):
         model = OPPayment
         fields = [
             "id", "cycle_number", "payment_type", "amount", "status", "method",
-            "transaction_reference", "paid_at", "valid_from", "valid_through",
+            "transaction_reference", "payment_reference", "paid_at", "valid_from", "valid_through",
             "recorded_by", "recorded_by_name", "created_at",
         ]
         read_only_fields = fields

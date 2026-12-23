@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { results } from './api.js'
-import { userService } from './services.js'
+import { rbacService, userService } from './services.js'
 import PasswordInput from './PasswordInput.jsx'
 import { DataTable, ErrorPanel, Field, PageHeading, Status } from './ui.jsx'
 
@@ -29,6 +29,7 @@ const emptyForm = () => ({
   phone: '',
   primary_role: 'PATIENT',
   staff_subtype: 'NONE',
+  custom_role: '',
   password: '',
   is_active: true,
 })
@@ -55,6 +56,7 @@ export default function UserManagement({ user, onToast, onUser }) {
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const [customRoles, setCustomRoles] = useState([])
 
   const canManage = (user.permissions || []).includes('user.manage')
 
@@ -76,6 +78,11 @@ export default function UserManagement({ user, onToast, onUser }) {
     return () => clearTimeout(timer)
   }, [load, search])
 
+  useEffect(() => {
+    rbacService.roles().then((data) => setCustomRoles((data.results || []).filter((role) => !role.is_system && role.is_active)))
+      .catch((err) => setFormError(err.message))
+  }, [])
+
   function openCreate() {
     setEditing(null)
     setForm(emptyForm())
@@ -91,6 +98,7 @@ export default function UserManagement({ user, onToast, onUser }) {
       phone: row.phone || '',
       primary_role: row.primary_role || 'PATIENT',
       staff_subtype: row.primary_role === 'STAFF' ? row.staff_subtype : 'NONE',
+      custom_role: row.custom_role || '',
       password: '',
       is_active: row.is_active,
     })
@@ -110,8 +118,9 @@ export default function UserManagement({ user, onToast, onUser }) {
       ...current,
       primary_role: value,
       staff_subtype: value === 'STAFF'
-        ? (current.staff_subtype && current.staff_subtype !== 'NONE' ? current.staff_subtype : 'NURSE')
+        ? (current.staff_subtype && current.staff_subtype !== 'NONE' ? current.staff_subtype : 'OTHER')
         : 'NONE',
+      custom_role: value === 'STAFF' ? current.custom_role : '',
     }))
   }
 
@@ -126,6 +135,7 @@ export default function UserManagement({ user, onToast, onUser }) {
       phone: form.phone.trim(),
       primary_role: form.primary_role,
       staff_subtype: form.primary_role === 'STAFF' ? form.staff_subtype : 'NONE',
+      custom_role: form.primary_role === 'STAFF' ? form.custom_role || null : null,
     }
     if (form.password) payload.password = form.password
     if (!editing) payload.is_active = form.is_active
@@ -194,7 +204,7 @@ export default function UserManagement({ user, onToast, onUser }) {
     'Email',
     'Registration number',
     'Role',
-    'Staff subtype',
+    'Assigned role',
     'Phone',
     'Account status',
     'Actions',
@@ -207,7 +217,7 @@ export default function UserManagement({ user, onToast, onUser }) {
       row.email,
       row.registration_number || '—',
       roleLabel(row.primary_role),
-      subtypeLabel(row.staff_subtype),
+      row.primary_role === 'STAFF' ? row.custom_role_name || 'No custom role' : roleLabel(row.primary_role),
       row.phone || '—',
       <Status value={row.is_active ? 'Active' : 'Inactive'} />,
       <span className="user-actions">
@@ -322,19 +332,15 @@ export default function UserManagement({ user, onToast, onUser }) {
                   {ROLES.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}
                 </select>
               </Field>
-              {form.primary_role === 'STAFF' && (
-                <Field label="Staff subtype">
-                  <select
-                    required
-                    value={form.staff_subtype}
-                    onChange={(event) => setForm({ ...form, staff_subtype: event.target.value })}
-                  >
-                    {STAFF_SUBTYPES.map((subtype) => (
-                      <option key={subtype.value} value={subtype.value}>{subtype.label}</option>
-                    ))}
+              {form.primary_role === 'STAFF' && <>
+                <Field label="Custom role">
+                  <select required value={form.custom_role} onChange={(event) => setForm({ ...form, custom_role: event.target.value })}>
+                    <option value="">Choose active custom role</option>
+                    {customRoles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
                   </select>
                 </Field>
-              )}
+                <div className="role-reference"><b>Assigned permissions</b><small>{customRoles.find((role) => role.id === form.custom_role)?.permissions?.join(' · ') || 'Choose a custom role to preview its permissions.'}</small></div>
+              </>}
               <Field label={editing ? 'Reset password (leave blank to keep current)' : 'Temporary password'}>
                 <PasswordInput
                   label={editing ? 'Reset password' : 'Temporary password'}
@@ -360,7 +366,7 @@ export default function UserManagement({ user, onToast, onUser }) {
               {formError && <div className="inline-error">{formError}</div>}
               <div className="modal-actions">
                 <button type="button" className="button button-quiet" onClick={closeModal} disabled={busy}>Cancel</button>
-                <button type="submit" className="button button-primary" disabled={busy}>
+                <button type="submit" className="button button-primary" disabled={busy || (form.primary_role === 'STAFF' && !form.custom_role)}>
                   {busy ? 'Saving…' : editing ? 'Save changes' : 'Create user'}
                 </button>
               </div>

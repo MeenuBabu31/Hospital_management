@@ -6,12 +6,11 @@ from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.response import Response
 
+from apps.appointments.models import AppointmentStatus
 from apps.audit.services import ActivityAuditService
 from apps.prescriptions.models import Prescription
 from apps.prescriptions.serializers import PrescriptionSerializer
 from apps.prescriptions.documents import build_prescription_pdf
-from apps.notifications.models import NotificationCategory
-from apps.notifications.services import NotificationService
 from apps.pharmacy.models import Medicine
 from apps.rbac.permissions import HasPermissionCode
 from apps.rbac.services import RBACService
@@ -57,29 +56,28 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
         if user.primary_role == PrimaryRole.DOCTOR and RBACService.has_permission(user, "prescription.create_assigned"):
             return base.filter(doctor__user=user)
         if RBACService.has_permission(user, "prescription.view_own"):
-            return base.filter(patient__user=user)
+            return base.filter(
+                patient__user=user,
+                appointment__status=AppointmentStatus.COMPLETED,
+                appointment__visited_at__isnull=False,
+            )
         return base.none()
 
     def perform_create(self, serializer):
         prescription = serializer.save()
         ActivityAuditService.log(
             actor=self.request.user,
-            action="PRESCRIPTION_CREATED",
+            action="PRESCRIPTION_DRAFT_SAVED",
             resource_type="Prescription",
             resource_id=str(prescription.id),
-            summary=f"Created prescription for appointment {prescription.appointment.reference_number}",
-        )
-        NotificationService.notify_user(
-            recipient=prescription.patient.user,
-            title="Prescription Available",
-            message=f"A prescription is available for appointment {prescription.appointment.reference_number}.",
-            category=NotificationCategory.APPOINTMENT,
-            send_email=True,
+            summary=f"Saved prescription draft for appointment {prescription.appointment.reference_number}",
         )
 
     def perform_update(self, serializer):
         if serializer.instance.doctor.user_id != self.request.user.id:
             raise PermissionDenied("You may only update prescriptions you issued.")
+        if serializer.instance.appointment.status not in (AppointmentStatus.IN_CONSULTATION, AppointmentStatus.COMPLETED):
+            raise PermissionDenied("Prescriptions can only be edited during or after the assigned consultation.")
         prescription = serializer.save()
         ActivityAuditService.log(
             actor=self.request.user,

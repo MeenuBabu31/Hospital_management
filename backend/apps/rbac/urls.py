@@ -7,11 +7,15 @@ from apps.rbac.views import (
     PermissionCatalogListView,
     RevokePermissionView,
     RoleAssignmentListView,
+    CustomRoleDetailView,
+    CustomRoleListCreateView,
 )
 
 app_name = "rbac"
 
 urlpatterns = [
+    path("roles/", CustomRoleListCreateView.as_view(), name="roles"),
+    path("roles/<uuid:pk>/", CustomRoleDetailView.as_view(), name="role-detail"),
     path("catalog/", PermissionCatalogListView.as_view(), name="catalog"),
     path("assignments/", RoleAssignmentListView.as_view(), name="assignments"),
     path("assignments/grant/", GrantPermissionView.as_view(), name="grant"),

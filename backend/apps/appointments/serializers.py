@@ -1,4 +1,5 @@
 """Serializers for appointments, booking, rescheduling, and status updates."""
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from apps.appointments.models import Appointment, AppointmentStatus
@@ -13,6 +14,7 @@ class AppointmentSerializer(serializers.ModelSerializer):
     patient_registration_number = serializers.SerializerMethodField()
     patient_is_deleted = serializers.SerializerMethodField()
     op_registration = serializers.SerializerMethodField()
+    prescription_status = serializers.SerializerMethodField()
     doctor_name = serializers.SerializerMethodField()
     department_name = serializers.CharField(source="department.name", read_only=True)
     previous_reference_number = serializers.CharField(
@@ -29,6 +31,7 @@ class AppointmentSerializer(serializers.ModelSerializer):
             "patient_registration_number",
             "patient_is_deleted",
             "op_registration",
+            "prescription_status",
             "is_guest",
             "guest_name",
             "guest_email",
@@ -83,6 +86,14 @@ class AppointmentSerializer(serializers.ModelSerializer):
 
     def get_patient_is_deleted(self, obj: Appointment) -> bool:
         return bool(obj.patient_id and obj.patient.user.is_deleted)
+
+    def get_prescription_status(self, obj: Appointment) -> str:
+        try:
+            prescription = obj.prescription
+        except ObjectDoesNotExist:
+            return "NONE"
+        published = obj.status == AppointmentStatus.COMPLETED and obj.visited_at is not None
+        return "PUBLISHED" if published else "DRAFT"
 
 
 class AppointmentBookSerializer(serializers.Serializer):

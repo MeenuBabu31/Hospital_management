@@ -9,6 +9,29 @@ from django.db.models import Q
 from apps.users.models import PrimaryRole, StaffSubtype
 
 
+class CustomRole(models.Model):
+    """Administrator-managed permission bundle assignable to staff accounts."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="created_custom_roles",
+    )
+    permissions = models.ManyToManyField("rbac.Permission", related_name="custom_roles", blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "rbac_custom_role"
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class Permission(models.Model):
     """Database mirror of the developer-defined permission catalogue."""
 

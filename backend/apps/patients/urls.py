@@ -5,7 +5,7 @@ from rest_framework.routers import DefaultRouter
 from apps.patients.views import (
     OPPaymentReceiptView, OPPaymentWebhookView, PatientOPOnlineOrderView,
     PatientOPOnlineVerifyView, PatientOPStatusView, PatientProfileViewSet,
-    ReceptionOPCashPaymentView,
+    ReceptionOPCashPaymentView, ReceptionOPPaymentStatusView,
 )
 
 app_name = "patients"
@@ -19,6 +19,7 @@ urlpatterns = [
     path("op/payments/verify/", PatientOPOnlineVerifyView.as_view(), name="op-online-verify"),
     path("op/payments/<uuid:payment_id>/receipt/", OPPaymentReceiptView.as_view(), name="op-receipt"),
     path("op/appointments/<uuid:appointment_id>/cash/", ReceptionOPCashPaymentView.as_view(), name="op-cash-payment"),
+    path("op/appointments/<uuid:appointment_id>/payment-status/", ReceptionOPPaymentStatusView.as_view(), name="op-reception-payment-status"),
     path("op/webhook/razorpay/", OPPaymentWebhookView.as_view(), name="op-razorpay-webhook"),
     path("", include(router.urls)),
 ]

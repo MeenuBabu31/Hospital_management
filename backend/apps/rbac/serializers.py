@@ -2,7 +2,7 @@
 from rest_framework import serializers
 
 from apps.rbac.catalog import PERMISSION_CATALOG
-from apps.rbac.models import PermissionAuditLog, RolePermissionAssignment
+from apps.rbac.models import CustomRole, Permission, PermissionAuditLog, RolePermissionAssignment
 from apps.users.models import PrimaryRole, StaffSubtype
 
 
@@ -78,3 +78,24 @@ class PermissionAuditLogSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+
+class CustomRoleSerializer(serializers.ModelSerializer):
+    permissions = serializers.SlugRelatedField(
+        many=True, slug_field="code", queryset=Permission.objects.filter(is_active=True),
+    )
+    user_count = serializers.IntegerField(read_only=True)
+    assigned_users = serializers.SerializerMethodField()
+    is_system = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CustomRole
+        fields = ["id", "name", "description", "is_active", "is_system", "user_count", "permissions", "assigned_users", "created_at", "updated_at"]
+        read_only_fields = ["id", "is_system", "user_count", "assigned_users", "created_at", "updated_at"]
+        extra_kwargs = {"permissions": {"required": False}}
+
+    def get_is_system(self, obj):
+        return False
+
+    def get_assigned_users(self, obj):
+        return list(obj.users.filter(is_deleted=False).values("id", "full_name", "email"))

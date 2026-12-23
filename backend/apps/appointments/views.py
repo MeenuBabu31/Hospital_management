@@ -247,7 +247,7 @@ class AppointmentViewSet(viewsets.ReadOnlyModelViewSet):
     @extend_schema(
         request=AppointmentCheckInSerializer,
         responses={200: AppointmentSerializer, 400: DetailResponseSerializer, 401: DetailResponseSerializer, 403: DetailResponseSerializer},
-        description="An authorized receptionist verifies patient registration number plus registered phone; guest bookings verify a booked email or phone.",
+        description="An authorized receptionist verifies a registered patient using their registration number and already verified account email; guest bookings verify the booked email address.",
     )
     @action(detail=True, methods=["post"], url_path="check-in")
     def check_in(self, request, pk=None):

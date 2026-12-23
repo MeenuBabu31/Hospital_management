@@ -4,10 +4,37 @@ from datetime import date, timedelta
 from django.db import transaction
 from django.utils import timezone
 
+from apps.appointments.models import AppointmentStatus
 from apps.audit.services import ActivityAuditService
 from apps.notifications.models import NotificationCategory
 from apps.notifications.services import NotificationService
-from apps.prescriptions.models import FollowUpReminder
+from apps.prescriptions.models import FollowUpReminder, Prescription
+
+
+def publish_prescription_for_completed_appointment(*, appointment, actor) -> Prescription | None:
+    """Publish a consultation draft only after its appointment is completed."""
+    if appointment.status != AppointmentStatus.COMPLETED or not appointment.visited_at:
+        return None
+    prescription = Prescription.objects.select_related("patient__user", "appointment").filter(
+        appointment=appointment,
+    ).first()
+    if not prescription:
+        return None
+    ActivityAuditService.log(
+        actor=actor,
+        action="PRESCRIPTION_PUBLISHED",
+        resource_type="Prescription",
+        resource_id=str(prescription.pk),
+        summary=f"Published prescription for appointment {appointment.reference_number}",
+    )
+    NotificationService.notify_user(
+        recipient=prescription.patient.user,
+        title="Prescription Available",
+        message=f"A prescription is available for appointment {appointment.reference_number}.",
+        category=NotificationCategory.APPOINTMENT,
+        send_email=True,
+    )
+    return prescription
 
 
 def send_due_follow_up_reminders(*, today: date | None = None) -> int:

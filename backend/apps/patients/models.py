@@ -64,6 +64,7 @@ class OPPayment(models.Model):
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
     method = models.CharField(max_length=12, choices=Method.choices, null=True, blank=True)
     transaction_reference = models.CharField(max_length=24, unique=True, default=generate_op_payment_reference)
+    payment_reference = models.CharField(max_length=80, blank=True)
     provider_order_id = models.CharField(max_length=80, unique=True, null=True, blank=True)
     provider_payment_id = models.CharField(max_length=80, unique=True, null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)

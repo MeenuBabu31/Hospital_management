@@ -170,9 +170,12 @@ class UserAdminService:
         status_changed = requested_active is not None and requested_active != user.is_active
 
         with transaction.atomic():
-            for field in ("email", "full_name", "phone", "primary_role", "staff_subtype"):
+            for field in ("email", "full_name", "phone", "primary_role", "staff_subtype", "custom_role"):
                 if field in changes:
                     setattr(user, field, changes[field])
+
+            if user.primary_role != PrimaryRole.STAFF:
+                user.custom_role = None
 
             if user.primary_role != PrimaryRole.PATIENT:
                 user.registration_number = None

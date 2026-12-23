@@ -201,7 +201,53 @@ class ReceptionOPCashPaymentView(APIView):
         profile = appointment.patient
         try:
             payment = OPService.due_payment(profile)
-            payment = OPService.record_cash(actor=request.user, payment=payment)
+            payment = OPService.update_reception_payment(
+                actor=request.user, payment=payment, status=OPPayment.Status.PAID,
+                method=OPPayment.Method.CASH,
+            )
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(OPPaymentSerializer(payment).data, status=status.HTTP_200_OK)
+
+
+class ReceptionOPPaymentStatusView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, appointment_id):
+        try:
+            OPService._require_receptionist(request.user)
+        except DjangoValidationError as exc:
+            raise PermissionDenied(exc.messages[0])
+        appointment = Appointment.objects.select_related("patient__user").filter(pk=appointment_id).first()
+        if (not appointment or appointment.status not in ("BOOKED", "CONFIRMED")
+                or not appointment.patient_id or appointment.patient.user.is_deleted
+                or not appointment.patient.user.is_active):
+            return Response({"detail": "Registered patient appointment was not found."}, status=status.HTTP_404_NOT_FOUND)
+        state = request.data.get("status")
+        method = request.data.get("method")
+        reference = request.data.get("payment_reference", "")
+        if state not in (OPPayment.Status.PAID, OPPayment.Status.PENDING):
+            return Response({"detail": "Choose PAID or PENDING."}, status=status.HTTP_400_BAD_REQUEST)
+        if state == OPPayment.Status.PAID and method != OPPayment.Method.CASH:
+            return Response({"detail": "Reception can only confirm cash payments. Online payments must be verified by the gateway."}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(reference, str) or len(reference) > 80:
+            return Response({"detail": "Payment reference must be 80 characters or fewer."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            state_data = OPService.status(appointment.patient)
+            payment = state_data["current_payment"]
+            if not payment or payment.status != OPPayment.Status.PENDING:
+                if (state_data["is_valid"] and state == OPPayment.Status.PENDING) or (
+                    state == OPPayment.Status.PAID and payment
+                    and payment.status == OPPayment.Status.PAID
+                    and payment.method == OPPayment.Method.CASH
+                ):
+                    pass
+                else:
+                    payment = OPService.due_payment(appointment.patient)
+            payment = OPService.update_reception_payment(
+                actor=request.user, payment=payment, status=state,
+                method=method, payment_reference=reference,
+            )
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
         return Response(OPPaymentSerializer(payment).data, status=status.HTTP_200_OK)

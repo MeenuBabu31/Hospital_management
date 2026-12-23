@@ -447,6 +447,9 @@ class AppointmentService:
                 if appointment.consultation_started_at else None,
             },
         )
+        if new_status == AppointmentStatus.COMPLETED:
+            from apps.prescriptions.services import publish_prescription_for_completed_appointment
+            publish_prescription_for_completed_appointment(appointment=appointment, actor=actor)
         return appointment
 
     @classmethod
@@ -468,7 +471,7 @@ class AppointmentService:
             raise PermissionDenied("You are not authorized to check in appointments.")
 
         supplied_registration = (registration_number or "").strip().upper()
-        supplied_contact = re.sub(r"\D", "", contact_value or "")
+        supplied_email = (contact_value or "").strip().casefold()
         with transaction.atomic():
             doctor = DoctorProfile.objects.select_for_update().get(pk=appointment.doctor_id)
             locked = Appointment.objects.select_for_update(of=("self",)).select_related(
@@ -481,20 +484,17 @@ class AppointmentService:
                 if locked.patient.user.is_deleted or not locked.patient.user.is_active:
                     raise ValidationError("Deleted or inactive patient accounts cannot be checked in.")
                 expected_registration = (locked.patient.user.registration_number or "").strip().upper()
-                expected_contact = re.sub(r"\D", "", locked.patient.user.phone or "")
                 verified = bool(
                     supplied_registration
                     and supplied_registration == expected_registration
-                    and supplied_contact
-                    and supplied_contact == expected_contact
+                    and locked.patient.user.is_email_verified
+                    and supplied_email
+                    and supplied_email == (locked.patient.user.email or "").strip().casefold()
                 )
             else:
                 expected_email = (locked.guest_email or "").strip().lower()
-                expected_phone = re.sub(r"\D", "", locked.guest_phone or "")
-                supplied_email = (contact_value or "").strip().lower()
                 verified = bool(
-                    (expected_email and supplied_email == expected_email)
-                    or (expected_phone and supplied_contact and supplied_contact == expected_phone)
+                    expected_email and supplied_email == expected_email
                 )
             if not verified:
                 raise ValidationError("Patient identity could not be verified against the appointment contact details.")
@@ -502,7 +502,7 @@ class AppointmentService:
             if locked.patient_id:
                 from apps.patients.op_services import OPService
                 if not OPService.status(locked.patient)["is_valid"]:
-                    raise ValidationError("OP registration is expired or unpaid. Record the ₹150 OP payment before check-in.")
+                    raise ValidationError("OP registration is expired or unpaid. Confirm the ₹150 OP payment before check-in.")
 
             active_queue = Appointment.objects.filter(
                 doctor=doctor,

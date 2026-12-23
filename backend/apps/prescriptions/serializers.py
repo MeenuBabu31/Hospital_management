@@ -43,6 +43,8 @@ class PrescriptionSerializer(serializers.ModelSerializer):
     patient_registration_number = serializers.SerializerMethodField()
     patient_is_deleted = serializers.SerializerMethodField()
     doctor_name = serializers.SerializerMethodField()
+    is_published = serializers.SerializerMethodField()
+    published_at = serializers.SerializerMethodField()
     appointment_department_name = serializers.CharField(source="appointment.department.name", read_only=True)
     appointment_date = serializers.DateField(source="appointment.appointment_date", read_only=True)
     patient_allergies = serializers.CharField(source="patient.allergies", read_only=True)
@@ -71,6 +73,8 @@ class PrescriptionSerializer(serializers.ModelSerializer):
             "follow_up_date",
             "follow_up_instructions",
             "consultation_at",
+            "is_published",
+            "published_at",
             "is_dispensed",
             "items",
             "lab_tests",
@@ -93,6 +97,12 @@ class PrescriptionSerializer(serializers.ModelSerializer):
     def get_doctor_name(self, obj: Prescription) -> str:
         return "Deleted Doctor" if obj.doctor.user.is_deleted else obj.doctor.user.full_name
 
+    def get_is_published(self, obj: Prescription) -> bool:
+        return obj.appointment.status == AppointmentStatus.COMPLETED and obj.appointment.visited_at is not None
+
+    def get_published_at(self, obj: Prescription):
+        return obj.appointment.visited_at if self.get_is_published(obj) else None
+
     def validate_appointment(self, appointment: Appointment) -> Appointment:
         request = self.context.get("request")
         if request and appointment.doctor.user_id != request.user.id:
@@ -101,8 +111,16 @@ class PrescriptionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Guest appointments must be linked to a registered patient profile before issuing a prescription."
             )
-        if appointment.status not in (AppointmentStatus.IN_CONSULTATION, AppointmentStatus.COMPLETED) or not appointment.consultation_started_at:
-            raise serializers.ValidationError("Prescriptions can be issued only during an active consultation or for a completed visit.")
+        is_create = self.instance is None
+        allowed_statuses = (AppointmentStatus.IN_CONSULTATION,) if is_create else (
+            AppointmentStatus.IN_CONSULTATION, AppointmentStatus.COMPLETED,
+        )
+        if appointment.status not in allowed_statuses or not appointment.consultation_started_at:
+            message = (
+                "A prescription draft can be created only during an active consultation."
+                if is_create else "A prescription cannot be edited for a cancelled or inactive consultation."
+            )
+            raise serializers.ValidationError(message)
         return appointment
 
     def create(self, validated_data: dict) -> Prescription:

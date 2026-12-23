@@ -6,7 +6,7 @@ from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
 
 from apps.rbac.catalog import CATALOG_BY_CODE, DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG
-from apps.rbac.models import AuditAction, Permission, PermissionAuditLog, RolePermissionAssignment
+from apps.rbac.models import AuditAction, CustomRole, Permission, PermissionAuditLog, RolePermissionAssignment
 from apps.users.models import PrimaryRole, StaffSubtype, User
 
 RBAC_CACHE_VERSION_KEY = "rbac:cache_version"
@@ -97,7 +97,8 @@ class RBACService:
             return frozenset(item.code for item in PERMISSION_CATALOG)
 
         version = cls._get_cache_version()
-        cache_key = f"rbac:perms:v{version}:{user.primary_role}:{user.staff_subtype}"
+        custom_role_id = getattr(user, "custom_role_id", None)
+        cache_key = f"rbac:perms:v{version}:{user.primary_role}:{user.staff_subtype}:{custom_role_id}"
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
@@ -111,6 +112,12 @@ class RBACService:
             .values_list("permission_id", flat=True)
             .distinct()
         )
+        if user.primary_role == PrimaryRole.STAFF and custom_role_id:
+            custom_role = CustomRole.objects.filter(pk=custom_role_id, is_active=True).first()
+            if custom_role:
+                codes = codes | frozenset(
+                    custom_role.permissions.filter(is_active=True).values_list("code", flat=True)
+                )
         cache.set(cache_key, codes, timeout=RBAC_CACHE_TTL_SECONDS)
         return codes
 

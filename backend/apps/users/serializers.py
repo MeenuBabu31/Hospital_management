@@ -5,6 +5,7 @@ from django.db import transaction
 
 from apps.doctors.models import DoctorProfile
 from apps.patients.models import Gender, PatientProfile
+from apps.rbac.models import CustomRole
 from apps.staff.models import StaffProfile
 from apps.users.models import PrimaryRole, StaffSubtype, User
 
@@ -59,6 +60,7 @@ class UserSummarySerializer(serializers.ModelSerializer):
 
     permissions = serializers.SerializerMethodField()
     profile_picture = serializers.ImageField(read_only=True)
+    custom_role_name = serializers.CharField(source="custom_role.name", read_only=True, default=None)
 
     class Meta:
         model = User
@@ -71,6 +73,8 @@ class UserSummarySerializer(serializers.ModelSerializer):
             "profile_picture",
             "primary_role",
             "staff_subtype",
+            "custom_role",
+            "custom_role_name",
             "is_email_verified",
             "is_active",
             "date_joined",
@@ -269,6 +273,7 @@ class AdminUserCreateSerializer(serializers.Serializer):
         required=False,
         default=StaffSubtype.NONE,
     )
+    custom_role = serializers.PrimaryKeyRelatedField(queryset=CustomRole.objects.filter(is_active=True), required=False, allow_null=True)
     password = serializers.CharField(write_only=True, style={"input_type": "password"})
     is_active = serializers.BooleanField(required=False, default=True)
     is_email_verified = serializers.BooleanField(required=False, default=True)
@@ -294,6 +299,8 @@ class AdminUserCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"staff_subtype": "Only STAFF accounts may have a staff subtype."}
             )
+        if attrs.get("custom_role") and primary_role != PrimaryRole.STAFF:
+            raise serializers.ValidationError({"custom_role": "Custom roles can only be assigned to staff accounts."})
         attrs["full_name"] = attrs["full_name"].strip()
         attrs["phone"] = (attrs.get("phone") or "").strip()
         return attrs
@@ -307,6 +314,7 @@ class AdminUserUpdateSerializer(serializers.Serializer):
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
     primary_role = serializers.ChoiceField(choices=PrimaryRole.choices, required=False)
     staff_subtype = serializers.ChoiceField(choices=StaffSubtype.choices, required=False)
+    custom_role = serializers.PrimaryKeyRelatedField(queryset=CustomRole.objects.filter(is_active=True), required=False, allow_null=True)
     password = serializers.CharField(
         write_only=True,
         required=False,
@@ -351,6 +359,8 @@ class AdminUserUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"staff_subtype": "Only STAFF accounts may have a staff subtype."}
             )
+        if attrs.get("custom_role") and primary_role != PrimaryRole.STAFF:
+            raise serializers.ValidationError({"custom_role": "Custom roles can only be assigned to staff accounts."})
         if "full_name" in attrs:
             attrs["full_name"] = attrs["full_name"].strip()
         if "phone" in attrs:

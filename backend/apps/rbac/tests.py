@@ -6,7 +6,8 @@ from rest_framework.response import Response
 from rest_framework.test import APITestCase
 from rest_framework.views import APIView
 
-from apps.rbac.models import AuditAction, Permission, PermissionAuditLog
+from apps.audit.models import ActivityLog
+from apps.rbac.models import AuditAction, CustomRole, Permission, PermissionAuditLog
 from apps.rbac.permissions import IsOwnerOrHasPermission, require_permission
 from apps.rbac.services import RBACService
 from apps.users.models import PrimaryRole, StaffSubtype, User
@@ -77,6 +78,41 @@ class HybridRBACTests(APITestCase):
                 target_staff_subtype=StaffSubtype.CLEANING,
                 permission_code="pharmacy.dispense",
             )
+
+    def test_custom_role_creation_assignment_activation_and_protected_system_roles(self):
+        tokens = AuthService.issue_tokens(self.superuser)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+        role_response = self.client.post(reverse("rbac:roles"), {
+            "name": "Front Desk Custom", "description": "Custom front desk access",
+            "permissions": ["appointment.view_all"],
+        }, format="json")
+        self.assertEqual(role_response.status_code, status.HTTP_201_CREATED)
+        role_id = role_response.data["id"]
+        self.assertEqual(role_response.data["permissions"], ["appointment.view_all"])
+
+        staff_response = self.client.patch(
+            reverse("admin_users:user-detail", args=[self.pharmacist.pk]),
+            {"custom_role": role_id}, format="json",
+        )
+        self.assertEqual(staff_response.status_code, status.HTTP_200_OK)
+        self.pharmacist.refresh_from_db()
+        self.assertEqual(str(self.pharmacist.custom_role_id), role_id)
+        self.assertTrue(RBACService.has_permission(self.pharmacist, "appointment.view_all"))
+
+        updated = self.client.patch(reverse("rbac:role-detail", args=[role_id]), {
+            "description": "Updated role", "permissions": ["appointment.view_all", "pharmacy.medicine.manage"],
+        }, format="json")
+        self.assertEqual(updated.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(updated.data["permissions"]), 2)
+        inactive = self.client.patch(reverse("rbac:role-detail", args=[role_id]), {"is_active": False}, format="json")
+        self.assertFalse(inactive.data["is_active"])
+        self.assertFalse(RBACService.has_permission(self.pharmacist, "appointment.view_all"))
+
+        protected = self.client.patch(reverse("rbac:role-detail", args=["00000000-0000-0000-0000-000000000000"]), {"name": "Renamed"}, format="json")
+        self.assertEqual(protected.status_code, status.HTTP_404_NOT_FOUND)
+        system_roles = self.client.get(reverse("rbac:roles"))
+        self.assertTrue(any(row["is_system"] and row["name"] == "Administrator" for row in system_roles.data["results"]))
+        self.assertTrue(ActivityLog.objects.filter(action="RBAC_CUSTOM_ROLE_CREATED", resource_id=role_id).exists())
 
     def test_live_permission_update_without_stale_jwt_claims(self):
         tokens = AuthService.issue_tokens(self.doctor)

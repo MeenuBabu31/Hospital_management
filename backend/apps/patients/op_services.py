@@ -145,28 +145,61 @@ class OPService:
 
     @classmethod
     def record_cash(cls, *, actor: User, payment: OPPayment) -> OPPayment:
+        return cls.update_reception_payment(
+            actor=actor, payment=payment, status=OPPayment.Status.PAID,
+            method=OPPayment.Method.CASH,
+        )
+
+    @classmethod
+    def update_reception_payment(
+        cls, *, actor: User, payment: OPPayment, status: str,
+        method: str | None = None, payment_reference: str = "",
+    ) -> OPPayment:
         cls._require_receptionist(actor)
         with transaction.atomic():
             locked_patient = PatientProfile.objects.select_for_update().get(pk=payment.patient_id)
             cls._require_active_patient(locked_patient)
             locked = OPPayment.objects.select_for_update().get(pk=payment.pk)
-            if locked.status == OPPayment.Status.PAID:
-                if locked.method == OPPayment.Method.CASH:
-                    return locked
-                raise ValidationError("This OP cycle has already been paid online.")
-            if locked.status != OPPayment.Status.PENDING:
-                raise ValidationError("Only pending OP payments can be collected.")
-            if locked.method == OPPayment.Method.ONLINE and locked.provider_order_id:
+            if locked.status == status == OPPayment.Status.PENDING:
+                return locked
+            if (locked.status == status == OPPayment.Status.PAID
+                    and method == locked.method == OPPayment.Method.CASH):
+                return locked
+            if locked.status != OPPayment.Status.PENDING and not (
+                locked.status == OPPayment.Status.PAID and status == OPPayment.Status.PENDING
+            ):
+                raise ValidationError("Only pending payments can be marked paid, and paid payments can only be marked unpaid.")
+            if locked.provider_order_id and status == OPPayment.Status.PAID:
                 raise ValidationError("An online payment is in progress. Verify or cancel it before accepting cash.")
-            locked.method = OPPayment.Method.CASH
-            locked.status = OPPayment.Status.PAID
-            locked.recorded_by = actor
-            cls._apply_payment(locked)
-            locked.save(update_fields=["method", "status", "recorded_by", "paid_at", "valid_from", "valid_through", "updated_at"])
+            if status == OPPayment.Status.PAID:
+                if method != OPPayment.Method.CASH:
+                    raise ValidationError("Reception can only confirm cash payments. Online payments must be verified by the gateway.")
+                locked.method = method
+                locked.payment_reference = (payment_reference or "").strip()[:80]
+                locked.status = OPPayment.Status.PAID
+                locked.recorded_by = actor
+                cls._apply_payment(locked)
+                fields = ["method", "payment_reference", "status", "recorded_by", "paid_at", "valid_from", "valid_through", "updated_at"]
+                action = "OP_RECEPTION_PAYMENT_PAID"
+                summary = f"Confirmed receptionist OP payment {locked.transaction_reference}"
+            elif status == OPPayment.Status.PENDING:
+                locked.status = OPPayment.Status.PENDING
+                locked.method = None
+                locked.payment_reference = ""
+                locked.recorded_by = None
+                locked.paid_at = None
+                locked.valid_from = None
+                locked.valid_through = None
+                fields = ["status", "method", "payment_reference", "recorded_by", "paid_at", "valid_from", "valid_through", "updated_at"]
+                action = "OP_RECEPTION_PAYMENT_UNPAID"
+                summary = f"Marked receptionist OP payment unpaid {locked.transaction_reference}"
+            else:
+                raise ValidationError("Payment status must be PAID or PENDING.")
+            locked.save(update_fields=fields)
             ActivityAuditService.log(
-                actor=actor, action="OP_CASH_PAYMENT_RECORDED", resource_type="OPPayment",
-                resource_id=str(locked.pk), summary=f"Recorded cash OP payment {locked.transaction_reference}",
-                metadata={"patient_id": str(locked_patient.pk), "cycle_number": locked.cycle_number, "amount": str(locked.amount)},
+                actor=actor, action=action, resource_type="OPPayment",
+                resource_id=str(locked.pk), summary=summary,
+                metadata={"patient_id": str(locked_patient.pk), "cycle_number": locked.cycle_number, "amount": str(locked.amount), "payment_method": locked.method or "", "payment_reference": locked.payment_reference},
             )
             return locked
 

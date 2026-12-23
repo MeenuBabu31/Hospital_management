@@ -110,7 +110,7 @@ export const opPaymentService = {
   current: () => api.get('/patients/op/'),
   createOnlineOrder: () => api.post('/patients/op/payments/online/', {}),
   verifyOnlinePayment: (payload) => api.post('/patients/op/payments/verify/', payload),
-  recordCash: (appointmentId) => api.post(`/patients/op/appointments/${appointmentId}/cash/`, {}),
+  updateReceptionPayment: (appointmentId, payload) => api.post(`/patients/op/appointments/${appointmentId}/payment-status/`, payload),
   receipt: (paymentId) => api.download(`/patients/op/payments/${paymentId}/receipt/`),
   adminReport: (params) => api.get(`/reports/op-payments/${query(params)}`),
 }
@@ -174,4 +174,7 @@ export const reportService = {
 
 export const rbacService = {
   catalog: (module) => api.get(`/rbac/catalog/${query({ module })}`),
+  roles: () => api.get('/rbac/roles/'),
+  createRole: (payload) => api.post('/rbac/roles/', payload),
+  updateRole: (id, payload) => api.patch(`/rbac/roles/${id}/`, payload),
 }

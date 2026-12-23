@@ -125,6 +125,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         default=StaffSubtype.NONE,
         db_index=True,
     )
+    custom_role = models.ForeignKey(
+        "rbac.CustomRole", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="users",
+    )
 
     is_email_verified = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
